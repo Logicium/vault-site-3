@@ -2,11 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { contentClient, type ShopConfigDTO, type ShopProductDTO, type ShopProductInput, type ShopOrderDTO } from '../../platform/contentClient'
 import FulfillmentPanel from '../components/FulfillmentPanel.vue'
+import ProductImportPanel from '../components/ProductImportPanel.vue'
 import { useActiveSiteStore } from '../../platform/activeSiteStore'
 import MoneyInput from '../components/inputs/MoneyInput.vue'
 import NumberInput from '../components/inputs/NumberInput.vue'
 import ToggleInput from '../components/inputs/ToggleInput.vue'
 import SelectInput from '../components/inputs/SelectInput.vue'
+import SegmentedInput from '../components/inputs/SegmentedInput.vue'
 import ImageInput from '../components/inputs/ImageInput.vue'
 
 const CURRENCY_OPTIONS = ['USD', 'CAD', 'EUR', 'GBP', 'MXN'].map(c => ({ value: c, label: c }))
@@ -23,6 +25,9 @@ const resolved = ref<Required<ShopConfigDTO> | null>(null)
 const products = ref<ShopProductDTO[]>([])
 const orders = ref<ShopOrderDTO[]>([])
 const addOnEnabled = ref(false)
+
+/* Spreadsheet import lives in its own panel; it reloads the list when done. */
+const importOpen = ref(false)
 
 const newProduct = ref<ShopProductInput>({
   sku: '', name: '', description: '', priceCents: 0, currency: 'USD', imageUrl: '', category: '', inventory: -1, active: true, sortOrder: 0,
@@ -227,13 +232,22 @@ function addressLines(o: ShopOrderDTO): string[] {
   return [a.line1, a.line2, [a.city, a.region].filter(Boolean).join(', ') + ' ' + a.postalCode, a.country].filter((x): x is string => !!x && x.trim() !== '')
 }
 
-function toggleFulfillment(method: 'pickup' | 'shipping') {
-  if (!resolved.value) return
-  const list = resolved.value.fulfillment.includes(method)
-    ? resolved.value.fulfillment.filter(f => f !== method)
-    : [...resolved.value.fulfillment, method]
-  resolved.value.fulfillment = list.length ? list : ['pickup']
-}
+/* Pickup only, shipping only, or both: one choice instead of two toggles. */
+const FULFILLMENT_MODES = [
+  { value: 'pickup', label: 'Pickup only' },
+  { value: 'shipping', label: 'Shipping only' },
+  { value: 'both', label: 'Pickup and shipping' },
+]
+const fulfillmentMode = computed({
+  get: () => {
+    const f = resolved.value?.fulfillment ?? ['pickup']
+    return f.includes('pickup') && f.includes('shipping') ? 'both' : (f.includes('shipping') ? 'shipping' : 'pickup')
+  },
+  set: (mode: string) => {
+    if (!resolved.value) return
+    resolved.value.fulfillment = mode === 'both' ? ['pickup', 'shipping'] : (mode === 'shipping' ? ['shipping'] : ['pickup'])
+  },
+})
 
 function money(cents?: number, currency?: string) {
   if (cents == null) return ''
@@ -292,10 +306,14 @@ watch(siteId, loadAndSync)
             <h2 class="adm-h2">Products</h2>
             <p class="adm-muted">Each product appears as a card on your shop page.</p>
           </div>
-          <button type="button" class="adm-btn adm-btn--sm" :disabled="syncing" @click="syncFromContent">
-            {{ syncing ? 'Importing…' : 'Import from your Products page' }}
-          </button>
+          <div class="shop-cat-actions">
+            <button type="button" class="adm-btn adm-btn--sm" @click="importOpen = true">Import a spreadsheet</button>
+            <button type="button" class="adm-btn adm-btn--sm" :disabled="syncing" @click="syncFromContent">
+              {{ syncing ? 'Importing…' : 'Import from your Products page' }}
+            </button>
+          </div>
         </div>
+        <ProductImportPanel v-model="importOpen" :site-id="siteId" :currency="resolved?.currency || 'USD'" :products="products" @imported="load" />
         <p v-if="syncStatus" class="adm-muted adm-mb">{{ syncStatus }}</p>
 
         <!-- Every category + subcategory already in use, so filing a product is a pick, not a retype. -->
@@ -341,11 +359,7 @@ watch(siteId, loadAndSync)
           <SelectInput v-model="resolved.currency" label="Currency" :options="CURRENCY_OPTIONS" />
           <MoneyInput v-model="resolved.shippingFlatCents" label="Shipping flat rate" :currency="resolved.currency || 'USD'" />
           <div class="adm-field adm-field--full">
-            <span>Fulfillment offered</span>
-            <div class="fulfill-toggles">
-              <ToggleInput :model-value="resolved.fulfillment.includes('pickup')" label="Local pickup" @update:model-value="() => toggleFulfillment('pickup')" />
-              <ToggleInput :model-value="resolved.fulfillment.includes('shipping')" label="Ship to customer" @update:model-value="() => toggleFulfillment('shipping')" />
-            </div>
+            <SegmentedInput v-model="fulfillmentMode" label="How orders are handed over" :options="FULFILLMENT_MODES" hint="Pickup orders are collected in store. Shipping orders take an address at checkout and add the flat rate above." />
           </div>
           <label class="adm-field adm-field--full">
             <span>Pickup instructions (shown after pickup orders)</span>
@@ -418,6 +432,7 @@ watch(siteId, loadAndSync)
 .rm-list { list-style: none; padding: 0; margin: 0 0 0.75rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .rm-row { display: grid; grid-template-columns: 7rem 10rem 1fr 9rem 6rem 5rem 1.3fr 3rem auto auto; gap: 0.3rem; align-items: center; }
 .rm-row--new { padding-top: 0.5rem; border-top: 1px dashed var(--adm-border); }
+.shop-cat-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
 .rm-row__active { display: flex; align-items: center; gap: 0.25rem; font-size: 0.78rem; color: var(--adm-text-subtle); }
 
 .meta-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }

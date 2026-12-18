@@ -125,6 +125,7 @@ const demoRooms = [
 // ── Booking (Keystone · Appointments add-on) ─────────────────────────────
 
 const DEMO_TZ = 'America/Denver'
+const DEMO_QUEUE_NUMBER = '+17195550100'
 
 function demoSlots(days = 14): string[] {
   const out: string[] = []
@@ -273,6 +274,11 @@ export const demoClient = {
       currency: 'USD',
       categories: ['Starters', 'Mains', 'Desserts', 'Drinks'],
       items: demoMenu.map(m => ({ ...m, currency: 'USD' })),
+      fulfillment: ['pickup', 'delivery'] as Array<'pickup' | 'delivery'>,
+      deliveryFeeCents: 400,
+      deliveryMinimumCents: 1500,
+      deliveryArea: 'Within Trinidad city limits',
+      deliveryInstructions: 'The driver will text when they are a few minutes out.',
     }
   },
 
@@ -290,6 +296,8 @@ export const demoClient = {
     siteSlug: string; name: string; email: string; phone?: string; notes?: string
     pickupAt: string
     items: Array<{ menuItemId: string; quantity: number; notes?: string }>
+    fulfillment?: 'pickup' | 'delivery'
+    deliveryAddress?: { line1: string; line2?: string; city: string; region?: string; postalCode: string }
   }): Promise<MealOrderDTO> => {
     await latency(600)
     const items = payload.items.map(i => {
@@ -302,13 +310,20 @@ export const demoClient = {
       }
     })
     const subtotalCents = items.reduce((s, i) => s + i.lineTotalCents, 0)
+    const delivery = payload.fulfillment === 'delivery'
+    const deliveryFeeCents = delivery ? 400 : 0
     const order: MealOrderDTO = {
       id: demoId('meal'),
       name: payload.name, email: payload.email, phone: payload.phone, notes: payload.notes,
       pickupAt: payload.pickupAt, items, subtotalCents,
-      totalCents: subtotalCents, currency: 'USD',
+      fulfillment: delivery ? 'delivery' : 'pickup',
+      deliveryAddress: delivery ? payload.deliveryAddress : null,
+      deliveryFeeCents,
+      totalCents: subtotalCents + deliveryFeeCents, currency: 'USD',
       status: 'confirmed', paymentStatus: 'paid', createdAt: new Date().toISOString(),
-      pickupInstructions: 'Come to the counter and give your name.', timezone: DEMO_TZ,
+      pickupInstructions: 'Come to the counter and give your name.',
+      deliveryInstructions: 'The driver will text when they are a few minutes out.',
+      timezone: DEMO_TZ,
     }
     demoMealOrders.set(order.id, order)
     return order
@@ -322,6 +337,20 @@ export const demoClient = {
   },
 
   orderingConfirmOrder: async (id: string): Promise<MealOrderDTO> => demoClient.orderingGetOrder(id),
+
+  // --- Live order queue: no texts leave a demo, the page just walks through the steps ---
+  orderQueueInfo: async (_siteSlug: string) => {
+    await latency()
+    return { open: true, name: 'this kitchen', number: DEMO_QUEUE_NUMBER }
+  },
+  orderQueueRequest: async (_payload: { siteSlug: string; phone: string; code: string }) => {
+    await latency(600)
+    return { status: 'invited' as const, number: DEMO_QUEUE_NUMBER }
+  },
+  orderQueueLeave: async (_payload: { siteSlug: string; phone: string; code: string }) => {
+    await latency(600)
+    return { status: 'left' as const }
+  },
 
   // --- Lodging ---
   lodgingAvailability: async (_siteSlug: string, checkIn: string, checkOut: string, partySize: number) => {
